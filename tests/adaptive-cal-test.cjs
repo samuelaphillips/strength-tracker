@@ -1,0 +1,18 @@
+const vm=require('node:vm'),fs=require('node:fs'),assert=require('node:assert/strict');
+const js=fs.readFileSync('index.html','utf8').split('<script>')[1].split('</script>')[0];
+let storage={},elements={};const context=vm.createContext({document:{getElementById:id=>elements[id]??={innerHTML:'',textContent:'',value:'',checked:false},querySelectorAll:()=>[]},localStorage:{getItem:k=>storage[k]||null,setItem:(k,v)=>storage[k]=v},navigator:{},location:{protocol:'file:'},window:{scrollTo(){}},alert:m=>{throw Error(m)},confirm:()=>true,setTimeout:()=>1,clearTimeout(){},setInterval(){},console,Date,JSON,Math,Number,Array,Object,String,RegExp,Error,Boolean,Set,Map});
+const r=code=>vm.runInContext(code,context);r(js);
+r('s.start=today();s.runConfirmed=true;s.runLongest=7;s.runMileage=30;selectDate(today());go("Plan")');
+let weeks=JSON.parse(r('JSON.stringify(Array.from({length:8},(_,w)=>{let ds=Array.from({length:7},(_,i)=>addDays(s.start,w*7+i));let ps=ds.map(d=>plan(d));return {week:w+1,pull:sum(ps.map(p=>p.pull)),push:sum(ps.map(p=>p.push)),leadPull:Math.max(...ds.flatMap((d,i)=>plannedSets("pull",ps[i].pull,d))),leadPush:Math.max(...ds.flatMap((d,i)=>plannedSets("push",ps[i].push,d)))}}))'));
+console.table(weeks);assert.ok(weeks[6].pull>150);assert.ok(weeks[6].push>600);assert.ok(weeks[6].leadPull>=12);assert.ok(weeks[6].leadPush>=40);assert.ok(weeks[7].pull<weeks[6].pull);
+assert.match(elements.view.innerHTML,/Pyramid/);assert.match(elements.view.innerHTML,/Conditional future sets/);
+assert.equal(r('trainingBasis(addDays(s.start,14)).assumedWeek'),2);assert.equal(r('trainingBasis(addDays(s.start,42)).metrics.pull'),22);
+assert.equal(r('Array.from({length:56},(_,i)=>addDays(s.start,i)).every(d=>{let p=plan(d);return CAL_KEYS.every(k=>sum(plannedSets(k,p[k],d))===p[k])})'),true);
+r('s.daily={};s.weekly={};s.start=addDays(today(),-7);selectDate(today());for(let i=0;i<7;i++){let d=addDays(s.start,i),p=plan(d);s.daily[d]={pull:[p.pull],push:[p.push],plank:[p.plank],runs:[{mi:p.mi,sec:1200}],readiness:"normal",note:""}}');
+assert.equal(r('recommendedWeek(1).targets.pull'),88);assert.equal(r('recommendedWeek(1).targets.push'),341);
+r('s.daily[s.start].readiness="reduced"');assert.equal(r('recommendedWeek(1).targets.pull'),80);r('s.daily[s.start].readiness="normal"');
+r('s.tests=[{date:today(),pull:8,push:35,plank:110,run:1450}];for(let i=0;i<7;i++){let d=addDays(s.start,i);s.daily[d].pull=[Math.round(s.daily[d].pull[0]*1.3)]}');assert.ok(r('recommendedWeek(1).targets.pull')>88);assert.equal(r('recommendedWeek(1).targets.push'),341);
+let rec=JSON.parse(r('JSON.stringify(recommendedWeek(1))'));for(const k of ['pull','push','plank'])elements['cal-'+k]={value:String(rec.targets[k])};elements['run-scale']={value:String(Math.round(rec.run*100))};elements['recover-check']={checked:true};r('setWeekly({preventDefault(){}},1)');assert.equal(r('calBudget(1,false).pull'),rec.targets.pull);assert.equal(r('calBudget(1,false).push'),rec.targets.push);
+r('s.start=addDays(today(),-14);s.weekly={};s.tests=[{date:addDays(today(),-1),pull:7,push:36,plank:100,run:1450}];selectDate(today())');assert.equal(r('trainingBasis(selected).actual.pull'),7);assert.equal(r('trainingBasis(selected).assumedWeek'),0);assert.equal(r('trainingBasis(selected).metrics.pull'),7);assert.equal(r('trainingBasis(addDays(today(),14)).assumedWeek'),4);
+assert.equal(r('plan(addDays(s.start,55)).pull'),0);
+console.log('PASS: independent review budgets, conditional look-ahead, increased future workload, real assessment recalibration, set-sum correctness, recovery gate, taper and calendar.');
