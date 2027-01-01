@@ -30,7 +30,7 @@ const time=n=>{n=Math.max(0,Math.round(Number(n)||0));return Math.floor(n/60)+':
 const parseTime=v=>{let m=String(v).trim().match(/^(\d+):([0-5]\d)$/);return m?Number(m[1])*60+Number(m[2]):NaN};
 const round=(v,n=1)=>Math.round(v*10**n)/10**n;
 const sum=a=>a.reduce((n,x)=>n+x,0);const clamp=(v,l,h)=>Math.max(l,Math.min(h,v));
-const KEY='strength-v2';const oldKey='strength-v1';const APP_VERSION='10';const EXPECTED_CACHE='strength-cache-v10';
+const KEY='strength-v2';const oldKey='strength-v1';const APP_VERSION='11';const EXPECTED_CACHE='strength-cache-v11';
 const METRICS=[{k:'pull',name:'Strict pull-ups',short:'Pull-ups',unit:'reps',base:5,max:23,stretch:27},{k:'push',name:'Push-ups',short:'Push-ups',unit:'reps',base:25,max:87,stretch:100},{k:'plank',name:'Forearm plank',short:'Plank',unit:'sec',base:90,max:225,stretch:270},{k:'run',name:'3-mile run',short:'3-mile',unit:'sec',base:1500,max:1080,stretch:1050}];
 const PLANS={A:[['Barbell squat',5,2.5],['Barbell row',5,2.5]],B:[['Barbell squat',5,2.5],['Overhead press',5,1],['Deadlift',1,2.5]]};
 const LIFT_NAMES=new Set(Object.values(PLANS).flat().map(x=>x[0]));
@@ -43,7 +43,7 @@ function validWorkout(h){return h&&['A','B'].includes(h.type)&&Array.isArray(h.i
 function migrate(x){let f=fresh();if(!x||!Array.isArray(x.history)||!Array.isArray(x.fitness)||!['A','B'].includes(x.next)||!['kg','lb'].includes(x.unit)||!x.history.every(validWorkout)||x.draft!=null&&!validWorkout(x.draft)||!x.fitness.every(i=>i&&typeof i.event==='string'&&Number.isFinite(i.value)))throw Error('Invalid data');let o={...f,...x,version:2,first:x.version===1?x.next:x.first||x.next};if(x.version===1){o.start=f.start;o.daily={};o.tests=[];o.weekly={};o.runConfirmed=false;if(o.draft)o.draft={...o.draft,legacy:true};}else if(x.version!==2)throw Error('Unsupported version');if(!validDate(o.start)||!o.daily||typeof o.daily!=='object'||Array.isArray(o.daily)||!Array.isArray(o.tests)||!o.tests.every(t=>t&&validDate(t.date)&&METRICS.every(m=>Number.isFinite(t[m.k])&&t[m.k]>=0))||!o.weekly||typeof o.weekly!=='object')throw Error('Invalid camp data');for(const [d,a] of Object.entries(o.daily)){if(!validDate(d)||!a||!['pull','push','plank'].every(k=>Array.isArray(a[k])&&a[k].every(v=>Number.isFinite(v)&&v>0))||!Array.isArray(a.runs)||!a.runs.every(r=>r&&Number.isFinite(r.mi)&&r.mi>0&&Number.isFinite(r.sec)&&r.sec>0))throw Error('Invalid daily data')}for(const a of Object.values(o.daily)){if(a.lift!=null&&!validCalendarLift(a.lift))throw Error('Invalid calendar lifting entry');if(a.done!=null&&(typeof a.done!=='object'||Array.isArray(a.done)||Object.values(a.done).some(x=>typeof x!=='boolean')))throw Error('Invalid checklist data')}for(const m of METRICS){if(!Number.isFinite(o.baseline?.[m.k])||o.baseline[m.k]<=0||!Number.isFinite(o.stretch?.[m.k])||o.stretch[m.k]<=0)throw Error('Invalid targets')}o.increments??={};o.deloadPercent??=10;o.deloadFailures??=3;if(!Number.isFinite(o.runPeakGoal)||o.runPeakGoal<1||o.runPeakGoal>150)o.runPeakGoal=50;return archiveDrafts(o)}
 let s,loadWarning='';try{let raw=localStorage.getItem(KEY)||localStorage.getItem(oldKey);s=raw?migrate(JSON.parse(raw)):fresh()}catch(e){s=fresh();loadWarning='Saved data could not be read. The previous storage has not been deleted. Restore a backup before logging.'}
 let tab='Today',selected=today(),end=0,plankStart=0,historyMetric='pull';
-function save(){try{localStorage.setItem(KEY,JSON.stringify(s));$('status').textContent='Saved locally on this device.'}catch{$('status').textContent='Storage unavailable. Export a backup.'}}
+function save(){try{localStorage.setItem(KEY,JSON.stringify(s));$('status').textContent=cloud.user?cloud.status:'Saved locally on this device.';cloudQueue()}catch{$('status').textContent='Storage unavailable. Export a backup.'}}
 function go(t){if(tab!==t){expandedTask='';plankStart=0}tab=t;render();window.scrollTo({top:0,behavior:'instant'})}
 function day(d=selected){return s.daily[d]||{pull:[],push:[],plank:[],runs:[],readiness:'normal',note:''}}
 function ensure(d=selected){return s.daily[d]??=(day(d))}
@@ -117,7 +117,7 @@ function setInc(name,v){let x=Number(v)/factor();if(!Number.isFinite(x)||x<=0)re
 function setOption(name,v){let x=Number(v);if(!Number.isInteger(x)||name==='deloadPercent'&&(x<1||x>30)||name==='deloadFailures'&&(x<2||x>10))return alert('Value outside allowed range.');s[name]=x;save()}
 function backup(){let a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(s,null,2)],{type:'application/json'}));a.download='pft-training-backup.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)}
 async function restore(el){try{let x=migrate(JSON.parse(await el.files[0].text()));if(confirm('Replace current data with this backup? Export a backup first if you need to keep current data.')){s=x;selected=today();loadWarning='';save();render()}}catch{alert('Invalid backup. No changes were made.')}finally{el.value=''}}
-function settingsView(){return `${versionPanel()}<section><h2>Camp settings</h2><div class="formgrid" style="margin-top:10px"><label class="field"><span>Start date</span><input type="date" value="${s.start}" onchange="changeStart(this.value)"></label><label class="field"><span>First scheduled lifting workout</span><select onchange="s.first=this.value;save();render()"><option ${s.first==='A'?'selected':''}>A</option><option ${s.first==='B'?'selected':''}>B</option></select></label></div><p class="muted">Lifting is scheduled on Monday and Thursday, alternating A/B; skip it on or immediately before assessments. Existing dated logs are retained.</p></section><section><h2>Baseline & stretch goals</h2><p class="muted">Defaults reflect the stated starting estimates and an aspirational performance margin. Adjust values when you have better measurements.</p><div class="tablewrap schedule"><table><thead><tr><th>Event</th><th>Starting estimate</th><th>Stretch goal</th></tr></thead><tbody>${METRICS.map(m=>`<tr><td>${m.short}</td>${['baseline','stretch'].map(k=>`<td><input style="width:97px" aria-label="${m.name} ${k}" value="${display(m,s[k][m.k])}" onchange="changeMetric('${k}','${m.k}',this.value)" ${m.k==='run'||m.k==='plank'?'type="text"':'type="number" min="1"'}></td>`).join('')}</tr>`).join('')}</tbody></table></div></section><section><h2>Lifting settings</h2><label class="field" style="margin:10px 0"><span>Weight units</span><select onchange="s.unit=this.value;save();render()" style="max-width:180px"><option ${s.unit==='kg'?'selected':''}>kg</option><option ${s.unit==='lb'?'selected':''}>lb</option></select></label><p class="muted">After completing all 5×5 or 1×5 deadlift sets, an editable next-load suggestion is calculated. Missing targets repeats the old load; repeated failures suggest a deload. No automatic increase on reduced or taper days.</p><div class="formgrid" style="margin-top:10px">${[...new Map(Object.values(PLANS).flat().map(x=>[x[0],x])).values()].map(([name,n,inc])=>`<label class="field"><span>${name} increment (${s.unit})</span><input type="number" min=".01" step="any" value="${fmt(getInc(name,inc))}" onchange="setInc('${name}',this.value)"></label>`).join('')}<label class="field"><span>Failures before deload</span><input type="number" min="2" max="10" value="${s.deloadFailures}" onchange="setOption('deloadFailures',this.value)"></label><label class="field"><span>Deload (%)</span><input type="number" min="1" max="30" value="${s.deloadPercent}" onchange="setOption('deloadPercent',this.value)"></label></div></section><section><h2>Data & backup</h2><p class="muted">Training data stays in this browser on this device. Existing history is preserved without deleting the old storage. Legacy exercises and unfinished legacy sessions are retained in backups, not included in the active training calendar. Export a backup regularly; v1 and v2 JSON imports are supported.</p><div class="actions" style="margin-top:12px"><button class="primary" onclick="backup()">Export JSON backup</button><label class="field"><span>Restore backup (replaces current data)</span><input type="file" accept=".json,application/json" onchange="restore(this)"></label></div></section>`}
+function settingsView(){return `${cloudPanel()}${versionPanel()}<section><h2>Camp settings</h2><div class="formgrid" style="margin-top:10px"><label class="field"><span>Start date</span><input type="date" value="${s.start}" onchange="changeStart(this.value)"></label><label class="field"><span>First scheduled lifting workout</span><select onchange="s.first=this.value;save();render()"><option ${s.first==='A'?'selected':''}>A</option><option ${s.first==='B'?'selected':''}>B</option></select></label></div><p class="muted">Lifting is scheduled on Monday and Thursday, alternating A/B; skip it on or immediately before assessments. Existing dated logs are retained.</p></section><section><h2>Baseline & stretch goals</h2><p class="muted">Defaults reflect the stated starting estimates and an aspirational performance margin. Adjust values when you have better measurements.</p><div class="tablewrap schedule"><table><thead><tr><th>Event</th><th>Starting estimate</th><th>Stretch goal</th></tr></thead><tbody>${METRICS.map(m=>`<tr><td>${m.short}</td>${['baseline','stretch'].map(k=>`<td><input style="width:97px" aria-label="${m.name} ${k}" value="${display(m,s[k][m.k])}" onchange="changeMetric('${k}','${m.k}',this.value)" ${m.k==='run'||m.k==='plank'?'type="text"':'type="number" min="1"'}></td>`).join('')}</tr>`).join('')}</tbody></table></div></section><section><h2>Lifting settings</h2><label class="field" style="margin:10px 0"><span>Weight units</span><select onchange="s.unit=this.value;save();render()" style="max-width:180px"><option ${s.unit==='kg'?'selected':''}>kg</option><option ${s.unit==='lb'?'selected':''}>lb</option></select></label><p class="muted">After completing all 5×5 or 1×5 deadlift sets, an editable next-load suggestion is calculated. Missing targets repeats the old load; repeated failures suggest a deload. No automatic increase on reduced or taper days.</p><div class="formgrid" style="margin-top:10px">${[...new Map(Object.values(PLANS).flat().map(x=>[x[0],x])).values()].map(([name,n,inc])=>`<label class="field"><span>${name} increment (${s.unit})</span><input type="number" min=".01" step="any" value="${fmt(getInc(name,inc))}" onchange="setInc('${name}',this.value)"></label>`).join('')}<label class="field"><span>Failures before deload</span><input type="number" min="2" max="10" value="${s.deloadFailures}" onchange="setOption('deloadFailures',this.value)"></label><label class="field"><span>Deload (%)</span><input type="number" min="1" max="30" value="${s.deloadPercent}" onchange="setOption('deloadPercent',this.value)"></label></div></section><section><h2>Data & backup</h2><p class="muted">Training data stays in this browser and syncs privately when you sign in. Existing history is preserved without deleting the old storage. Legacy exercises and unfinished legacy sessions are retained in backups, not included in the active training calendar. Export a backup regularly; v1 and v2 JSON imports are supported.</p><div class="actions" style="margin-top:12px"><button class="primary" onclick="backup()">Export JSON backup</button><label class="field"><span>Restore backup (replaces current data)</span><input type="file" accept=".json,application/json" onchange="restore(this)"></label></div></section>`}
 function tick(){for(const x of document.querySelectorAll('.lift-timer'))x.textContent=time(Math.max(0,Math.ceil((end-Date.now())/1000)));if($('plankclock')){$('plankclock').textContent=time(plankStart?Math.floor((Date.now()-plankStart)/1000):0);$('plankbutton').textContent=plankStart?'Stop & enter hold':'Start plank timer'}}
 function render(){let tabs=[['Today','Calendar'],['PFT','Progress'],['Plan','Plan'],['History','History'],['Settings','Settings']];$('nav').innerHTML=tabs.map(([t,label])=>`<button class="${tab===t?'active':''}" aria-current="${tab===t?'page':'false'}" onclick="go('${t}')">${label}</button>`).join('');let views={Today:calendarView,Plan:planView,PFT:testView,History:historyView,Settings:settingsView};$('view').innerHTML=(loadWarning?`<div class="notice">${esc(loadWarning)}</div>`:'')+(views[tab]||calendarView)();if(tab==='History')renderLiftGraph();if(tab==='Settings')refreshVersion();tick()}
 function historicalLift(d){return s.history.slice().reverse().find(h=>(h.day||h.date?.slice(0,10))===d&&validCalendarLift(h))}
@@ -215,7 +215,146 @@ async function checkAppUpdate(){
     status.textContent=reg.installing||reg.waiting?'Update downloading or waiting. Reload once the new cache is active.':'Update check complete. Reload to load the latest available app.';
   }catch(e){status.textContent='Unable to check for updates. Connect to the internet and try again. '+(e.message||'')}
 }
-setInterval(tick,250);render();if(!loadWarning)save();
+// Supabase browser-only configuration. The publishable key is not a secret.
+// All database access is restricted by per-user Row Level Security.
+const CLOUD_URL='https://yoakgkctehvmpqyzcuvu.supabase.co';
+const CLOUD_KEY='sb_publishable_4CljCGZr01lhlqT0XnjXhQ_mYz3uJcD';
+const CLOUD_SDK='https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.121.0';
+const CLOUD_META=KEY+'-cloud-meta-v1', CLOUD_OWNER=KEY+'-cloud-owner-v1';
+const cloud={client:null,user:null,loading:false,busy:false,timer:null,status:'Not connected · saved on this device',error:'',conflict:null,apply:false,initialized:false};
+const cloudClone=x=>x===undefined?undefined:JSON.parse(JSON.stringify(x));
+const cloudObject=x=>x!==null&&typeof x==='object'&&!Array.isArray(x);
+function cloudCanonical(x){if(Array.isArray(x))return x.map(cloudCanonical);if(cloudObject(x))return Object.fromEntries(Object.keys(x).sort().map(k=>[k,cloudCanonical(x[k])]));return x}
+function cloudSame(a,b){return JSON.stringify(cloudCanonical(a))===JSON.stringify(cloudCanonical(b))}
+function cloudRead(k){try{return JSON.parse(localStorage.getItem(k)||'null')}catch{return null}}
+function cloudStore(k,v){try{localStorage.setItem(k,JSON.stringify(v));return true}catch{return false}}
+function cloudBlank(x){let f=migrate(fresh()),copy=migrate(cloudClone(x));delete f.start;delete copy.start;return cloudSame(copy,f)}
+// A conservative three-way merge. Changes to different dates/fields combine;
+// ambiguous simultaneous changes require an explicit choice, never last-write-wins.
+function cloudMerge(base,local,remote,choice=null,path=[],conflicts=[]){
+  if(cloudSame(local,remote))return cloudClone(local);
+  if(cloudSame(local,base))return cloudClone(remote);
+  if(cloudSame(remote,base))return cloudClone(local);
+  if(path.length===1&&path[0]==='tests'&&[base,local,remote].every(x=>Array.isArray(x)&&x.every(t=>t&&validDate(t.date)))){
+    const map=a=>Object.fromEntries(a.map(t=>[t.date,t]));
+    return Object.values(cloudMerge(map(base),map(local),map(remote),choice,[...path,'by date'],conflicts)).sort((a,b)=>a.date.localeCompare(b.date))
+  }
+  if(path.length===2&&path[0]==='daily'&&base===undefined&&cloudObject(local)&&cloudObject(remote))base={pull:[],push:[],plank:[],runs:[],readiness:'normal',note:''};
+  if(cloudObject(local)&&cloudObject(remote)&&(base===undefined||cloudObject(base))){
+    const out=Object.create(null),keys=new Set([...Object.keys(base||{}),...Object.keys(local),...Object.keys(remote)]);
+    for(const k of keys){if(['__proto__','constructor','prototype'].includes(k))continue;const v=cloudMerge(base?.[k],local[k],remote[k],choice,[...path,k],conflicts);if(v!==undefined)out[k]=v}return out
+  }
+  conflicts.push(path.join(' › ')||'Training state');return cloudClone(choice==='cloud'?remote:local)
+}
+function cloudGetMeta(uid){if(cloud.metaLoadedFor!==uid){cloud.metaLoadedFor=uid;cloud.meta=cloudRead(CLOUD_META)}let m=cloud.meta;return m?.user===uid&&Number.isInteger(m.rev)&&m.rev>0&&cloudObject(m.base)?m:null}
+function cloudOwner(){return cloudRead(CLOUD_OWNER)}
+function cloudText(message,error=''){cloud.status=message;cloud.error=error;cloudRefreshPanel();if($('status'))$('status').textContent=message}
+function cloudPanel(){
+  return '<section><h2>Cloud sync</h2><div id="cloud-sync-panel">'+cloudPanelInner()+'</div></section>'
+}
+function cloudPanelInner(){
+  let status='<p class="muted" role="status">'+esc(cloud.status)+'</p>'+(cloud.error?'<p class="notice">'+esc(cloud.error)+'</p>':'');
+  if(!cloud.user)return status+'<p class="muted">Sign in on both devices with the same account. Existing training data stays on this device until you connect.</p><form class="formgrid" autocomplete="on" onsubmit="cloudSignIn(event)"><label class="field"><span>Email</span><input id="cloud-email" type="email" placeholder="you@example.com" autocomplete="username" required></label><label class="field"><span>Password</span><input id="cloud-password" type="password" autocomplete="current-password" required></label><button class="primary" type="submit" '+(cloud.loading||cloud.busy?'disabled':'')+'>'+(cloud.loading?'Connecting…':'Sign in')+'</button></form><small>Use the account you created in Supabase Authentication. This is not your database password.</small>';
+  let conflict=cloud.conflict;
+  let c=conflict?'<div class="notice"><strong>Sync needs your attention</strong><p>Both devices changed the same data. Non-conflicting changes will be combined. Choose which version to keep only for the conflicting fields.</p><ul>'+conflict.paths.slice(0,12).map(x=>'<li>'+esc(x)+'</li>').join('')+(conflict.paths.length>12?'<li>…and more</li>':'')+'</ul><div class="actions"><button onclick="backup()">Export local backup</button><button onclick="cloudDownloadConflict()">Export cloud backup</button><button class="primary" onclick="cloudResolve(\'local\')">Keep local changes</button><button onclick="cloudResolve(\'cloud\')">Keep cloud changes</button></div></div>':'';
+  return '<div class="overview-row"><span>Signed in as</span><strong>'+esc(cloud.user.email||'Your account')+'</strong></div>'+status+c+'<p class="muted">Changes save locally immediately, then sync automatically when online. Sign in with the same account on your phone and computer.</p><div class="actions"><button class="primary" onclick="cloudSync(true)" '+(cloud.busy?'disabled':'')+'>Sync now</button><button onclick="cloudSignOut()" '+(cloud.busy?'disabled':'')+'>Sign out</button></div>'
+}
+function cloudRefreshPanel(force=false){let el=$('cloud-sync-panel');if(el&&tab==='Settings'){let active=typeof document!=='undefined'&&document.activeElement;if(!force&&!cloud.user&&(active?.id==='cloud-email'||active?.id==='cloud-password'))return;el.innerHTML=cloudPanelInner()}}
+function cloudQueue(){if(cloud.apply||!cloud.user)return;if(cloud.timer)clearTimeout(cloud.timer);cloudText('Saved on this device · sync pending');cloud.timer=setTimeout(()=>cloudSync(false),700)}
+function cloudDownloadConflict(){if(!cloud.conflict)return;let a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(cloud.conflict.remote,null,2)],{type:'application/json'}));a.download='pft-cloud-conflict-backup.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)}
+function cloudLoadSdk(){
+  if(window.supabase?.createClient)return Promise.resolve(window.supabase);
+  return new Promise((resolve,reject)=>{let script=document.createElement('script');script.src=CLOUD_SDK;script.async=true;script.onload=()=>window.supabase?.createClient?resolve(window.supabase):reject(Error('Cloud library did not initialize.'));script.onerror=()=>{script.remove();reject(Error('Cloud connection unavailable. Check your internet connection.'))};document.head.appendChild(script)})
+}
+async function cloudInit(){
+  if(cloud.client)return cloud.client;
+  if(cloud.initPromise)return cloud.initPromise;
+  if(typeof window==='undefined'||!window.addEventListener||typeof location==='undefined'||!location.protocol.startsWith('http'))return null;
+  cloud.initPromise=(async()=>{try{
+    let sdk=await cloudLoadSdk();
+    cloud.client=sdk.createClient(CLOUD_URL,CLOUD_KEY,{auth:{persistSession:true,autoRefreshToken:true,detectSessionInUrl:false,storageKey:KEY+'-supabase-auth-v1'}});
+    cloud.client.auth.onAuthStateChange((_event,session)=>{let next=session?.user||null;if(cloud.user?.id!==next?.id){cloud.user=next;cloud.conflict=null;cloudText(next?'Connected · checking cloud history':'Not connected · saved on this device');if(next)setTimeout(()=>cloudSync(false),0)}});
+    const {data,error}=await cloud.client.auth.getSession();if(error)throw error;
+    if(data?.session?.user){cloud.user=data.session.user;cloudText('Connected · checking cloud history');setTimeout(()=>cloudSync(false),0)}
+    return cloud.client
+  }catch(e){cloud.client=null;cloudText('Not connected · saved on this device',e.message||'Unable to connect.');return null}finally{cloud.initPromise=null}})();return cloud.initPromise
+}
+async function cloudSignIn(event){
+  event.preventDefault();
+  if(cloud.loading||cloud.busy)return;
+  let email=$('cloud-email')?.value?.trim(),password=$('cloud-password')?.value;
+  if(!email||!password)return;
+  cloud.loading=true;cloudRefreshPanel();
+  try{const client=await cloudInit();if(!client)throw Error('Cloud connection unavailable.');let {data,error}=await client.auth.signInWithPassword({email,password});if(error)throw error;
+    if(!data?.user)throw Error('Sign-in did not return an account.');cloud.user=data.user;cloud.conflict=null;cloudText('Connected · checking cloud history');await cloudSync(true)
+  }catch(e){cloudText('Not connected · saved on this device',e.message||'Sign-in failed.')}finally{cloud.loading=false;cloudRefreshPanel(true)}
+}
+async function cloudSignOut(){
+  if(!cloud.user||cloud.busy)return;
+  if(!confirm('Sign out of cloud sync? Your workout history will remain saved on this device.'))return;
+  try{let {error}=await cloud.client.auth.signOut({scope:'local'});if(error)throw error;cloud.user=null;cloud.conflict=null;cloudText('Signed out · saved on this device')}catch(e){cloudText('Still signed in',e.message||'Sign-out failed.')}
+}
+function cloudError(e){
+  if(e?.code==='PGRST205'||e?.code==='42P01'||e?.code==='42501')return 'Database setup not ready. Run the supplied SQL in Supabase and check that the Data API is enabled.';
+  return e?.message||'Cloud service unavailable. Your changes remain saved locally.'
+}
+function cloudFocusEditing(){return typeof document!=='undefined'&&document.activeElement?.matches?.('input,textarea,select')}
+async function cloudSync(manual=false,resolution=null){
+  if(cloud.busy||!cloud.client||!cloud.user||cloud.apply)return;
+  if(!manual&&cloudFocusEditing())return;
+  if(typeof navigator!=='undefined'&&navigator.onLine===false){cloudText('Offline · saved on this device');return}
+  let user=cloud.user.id,owner=cloudOwner();
+  if(owner&&owner!==user){cloudText('Sync paused','This device contains workout history linked to another account. Sign in to the original account to protect those records.');return}
+  cloud.busy=true;cloudText('Syncing…');
+  let retry=false;
+  try{
+    const original=cloudClone(s),meta=cloudGetMeta(user);
+    const {data:row,error}=await cloud.client.from('pft_training_state').select('state,revision,updated_at').eq('user_id',user).maybeSingle();
+    if(error)throw error;if(cloud.user?.id!==user)return;
+    if(!cloudSame(s,original)){retry=true;return}
+    const remote=row?migrate(row.state):null;
+    let merged=migrate(original),conflicts=[];
+    if(remote){
+      if(!meta&&cloudBlank(original))merged=remote;
+      else{
+        const base=meta?meta.base:migrate(fresh());
+        const choice=resolution?.rev===row.revision?resolution.choice:null;
+        merged=migrate(cloudMerge(base,original,remote,choice,[],conflicts));
+        if(conflicts.length&&!choice){cloud.conflict={paths:conflicts,remote:cloudClone(remote),rev:row.revision};cloudText('Sync paused · both devices changed the same fields');return}
+      }
+    }else if(meta){cloudText('Sync paused','The cloud history is missing. Export a backup and inspect the database before restoring.');return}
+    // First-time migration is explicit, so signing in alone cannot upload unrelated local logs.
+    if(!owner&&!cloudBlank(original)&&!cloudSame(original,remote)){
+      if(!manual){cloudText('Ready to connect · confirm your local history in Settings');return}
+      if(!confirm('Connect the workout history on this device to '+(cloud.user.email||'this account')+'? Your private history will be stored in your Supabase project.')){cloudText('Sync paused · local history retained');return}
+    }
+    cloud.conflict=null;
+    let revision=row?.revision||1;
+    if(!row||!cloudSame(merged,remote)){
+      const payload={state:merged,revision:row?row.revision+1:1,updated_at:new Date().toISOString()};
+      const result=row?await cloud.client.from('pft_training_state').update(payload).eq('user_id',user).eq('revision',row.revision).select('state,revision').maybeSingle():await cloud.client.from('pft_training_state').insert({...payload,user_id:user}).select('state,revision').maybeSingle();
+      if(result.error?.code==='23505'||!result.error&&!result.data){retry=true;return}
+      if(result.error)throw result.error;revision=result.data.revision;
+      if(cloud.user?.id!==user)return;
+      if(!cloudSame(s,original)){retry=true;return}
+    }
+    // Never replace edits entered during a network operation or while an input is active.
+    if(!cloudSame(s,original)||(!manual&&cloudFocusEditing())){retry=true;return}
+    const changed=!cloudSame(s,merged);
+    cloud.apply=true;try{if(changed){s=merged;save()}cloud.meta={user,rev:revision,base:cloudClone(merged)};cloud.metaLoadedFor=user;if(!cloudStore(CLOUD_OWNER,user)||!cloudStore(CLOUD_META,cloud.meta))throw Error('Local storage is unavailable or full. Export a backup before continuing.')}finally{cloud.apply=false}
+    cloudText('Synced · '+new Date().toLocaleTimeString(undefined,{hour:'2-digit',minute:'2-digit'}));if(changed){render();cloudRefreshPanel()}
+  }catch(e){cloudText('Saved on this device · sync pending',cloudError(e))}finally{cloud.busy=false;cloudRefreshPanel();if(retry){if(cloud.timer)clearTimeout(cloud.timer);cloud.timer=setTimeout(()=>cloudSync(false),1000)}}
+}
+function cloudResolve(choice){if(!cloud.conflict)return;const rev=cloud.conflict.rev;if(confirm('Keep '+choice+' values for conflicting fields? All other changes will still be merged. Export backups first if needed.'))cloudSync(true,{choice,rev})}
+function cloudStart(){
+  if(typeof window==='undefined'||!window.addEventListener)return;
+  cloudInit();
+  window.addEventListener('online',()=>{cloudInit().then(()=>cloudSync(false))});
+  window.addEventListener('focus',()=>cloudSync(false));
+  setInterval(()=>{if(cloud.user)cloudSync(false)},15000)
+}
+
+setInterval(tick,250);render();if(!loadWarning)save();cloudStart();
 if('serviceWorker'in navigator&&location.protocol.startsWith('http')){
   navigator.serviceWorker.addEventListener('controllerchange',()=>{refreshVersion();let status=$('update-status');if(status)status.textContent='Offline worker updated. Reload the app to load the latest interface.'});
   navigator.serviceWorker.register('./sw.js').then(()=>refreshVersion()).catch(()=>{});
