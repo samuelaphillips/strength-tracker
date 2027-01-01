@@ -1,0 +1,18 @@
+const vm=require('node:vm'),fs=require('node:fs'),assert=require('node:assert/strict');
+const js=fs.readFileSync('index.html','utf8').split('<script>')[1].split('</script>')[0]; const elements={},storage={};const element=id=>elements[id]??={innerHTML:'',textContent:'',value:'',checked:false};
+const context=vm.createContext({document:{getElementById:element,querySelectorAll:()=>[]},localStorage:{getItem:k=>storage[k]||null,setItem:(k,v)=>storage[k]=v},navigator:{},location:{protocol:'file:'},window:{scrollTo(){}},alert:m=>{throw Error(m)},confirm:()=>true,setTimeout:()=>1,clearTimeout(){},setInterval(){},console,Date,JSON,Math,Number,Array,Object,String,RegExp,Error,Boolean,Set,Map});
+const r=code=>vm.runInContext(code,context);r(js);
+r('s.start="2026-12-30";selectDate("2027-02-12");go("Plan")');
+let weeks=JSON.parse(r('JSON.stringify(Array.from({length:8},(_,w)=>{let ds=Array.from({length:7},(_,i)=>addDays(s.start,w*7+i)),ps=ds.map(d=>plan(d)),g=onTrackGoal(ds[6]),ref=goalReference(w);return {week:w+1,goalPull:g.pull,goalPush:g.push,goalPlank:time(g.plank),goalRun:time(g.run),refPull:ref.pull,refPush:ref.push,pull:sum(ps.map(p=>p.pull)),push:sum(ps.map(p=>p.push)),plank:time(sum(ps.map(p=>p.plank))),leadPull:Math.max(...ds.flatMap((d,i)=>plannedSets("pull",ps[i].pull,d)))}}))'));
+console.table(weeks);
+assert.ok(weeks[6].pull>=270);assert.ok(weeks[6].push>=800);assert.equal(weeks[6].refPull,22);assert.equal(weeks[7].goalPull,27);assert.ok(weeks[7].pull<weeks[6].pull);
+assert.match(elements.view.innerHTML,/End-week single-effort goal/);assert.match(elements.view.innerHTML,/Goal path · conditional/);
+assert.equal(r('trainingBasis("2027-02-12").metrics.pull'),22);assert.equal(r('trainingBasis("2027-02-12").targetLinked'),true);
+assert.equal(r('calBudget(6,false).pull'),80);assert.equal(r('calBudget(6,true).pull'),282);
+assert.ok(r('plan("2027-02-11").intendedRun').includes('comfortably hard'));
+assert.ok(r('speedWork("2027-02-12","Intervals",5,true)').includes('1000'));
+r('s.start=addDays(today(),-14);s.weekly={1:{cal:1.1,run:1.05,targets:{pull:88,push:341,plank:1091}}};s.tests=[{date:addDays(today(),-1),pull:11,push:44,plank:135,run:1388}];for(let i=7;i<14;i++){let d=addDays(s.start,i),p=plan(d);s.daily[d]={pull:p.pull?[p.pull]:[],push:p.push?[p.push]:[],plank:p.plank?[p.plank]:[],runs:p.mi?[{mi:p.mi,sec:1200}]:[],readiness:"normal",note:""}};selectDate(today());go("Plan")');
+assert.equal(r('trainingBasis().targetLinked'),false);assert.equal(r('trainingBasis().actual.pull'),11);assert.ok(r('recommendedWeek(2).targets.pull')>Math.floor(88*1.1));assert.ok(r('recommendedWeek(2).targets.pull')<=Math.floor(88*1.2));
+assert.equal(r('calBudget(2,false).pull'),88);r('s.daily[addDays(s.start,7)].readiness="reduced"');assert.equal(r('recommendedWeek(2).targets.pull'),88);
+assert.equal(r('Array.from({length:56},(_,i)=>addDays(s.start,i)).every(d=>{let p=plan(d);return CAL_KEYS.every(k=>sum(plannedSets(k,p[k],d))===p[k])})'),true);
+console.log('PASS: goal-linked volume and weekly reference, actual review gating, larger measured-improvement step, progressive quality runs, and taper.');
